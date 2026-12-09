@@ -31,6 +31,10 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  /** 动作流转后这条记录的状态，供跨模块副作用按最新状态判断。 */
+  status?: string
+  /** 动作流转后这条记录的完整内容（只含模块字段）。 */
+  row?: EntryRow
 }
 
 export type OverviewResult = {

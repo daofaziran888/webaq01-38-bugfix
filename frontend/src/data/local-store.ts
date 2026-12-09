@@ -8,9 +8,13 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+function hasStorage(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.localStorage)
+}
+
 function readStorage(): Record<string, EntryRow[]> {
   const fallback = clone(SEED_ROWS)
-  if (typeof window === 'undefined' || !window.localStorage) {
+  if (!hasStorage()) {
     return fallback
   }
   const raw = window.localStorage.getItem(STORAGE_KEY)
@@ -40,10 +44,21 @@ export function listRows(key: string): EntryRow[] {
   return allRows()[key] ?? []
 }
 
+/**
+ * 重新从 localStorage 读取。多个页面并发写同一条业务链时，
+ * 写入前先用磁盘上的最新数据做一次判断，避免各页缓存互相看不见。
+ */
+export function refreshRows(): Record<string, EntryRow[]> {
+  cache = readStorage()
+  return cache
+}
+
 export function saveRows(key: string, rows: EntryRow[]): void {
-  const next = { ...allRows(), [key]: rows }
+  // 以磁盘上的最新内容为底稿，避免另一个页面已写入的其他模块数据被本页旧缓存覆盖。
+  const base = hasStorage() ? readStorage() : allRows()
+  const next = { ...base, [key]: rows }
   cache = next
-  if (typeof window !== 'undefined' && window.localStorage) {
+  if (hasStorage()) {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
   }
 }

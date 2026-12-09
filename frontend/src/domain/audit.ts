@@ -37,13 +37,21 @@ export function domainSnapshot(rows: EntryRow[]) {
 export function getLabReportForAudit(auditRow: EntryRow): EntryRow | null {
   const note = String(auditRow['附注'] || '')
   const labRows = listRows('lab')
+  // 优先按送审时写入的报告标记（关联分析报告#id）精确对回。
+  const tagged = note.match(/关联分析报告#(\d+)/)
+  if (tagged) {
+    const id = Number(tagged[1])
+    const matched = labRows.find((lab) => Number(lab.id) === id)
+    if (matched) return matched
+  }
   for (const lab of labRows) {
     const sampleCode = String(lab['样本编号'] || '')
-    if (note.includes(sampleCode) || note.includes('分析报告') && String(lab['登记编号']).includes(auditRow['审核编号']?.substring(5, 9) || '')) {
+    const code = String(lab['登记编号'] || '')
+    if ((sampleCode && note.includes(sampleCode)) || (code && note.includes(code))) {
       return lab
     }
   }
-  return labRows.length > 0 ? labRows[0] : null
+  return null
 }
 
 /** 获取审核关联的监测月报（消费者：audit→monthly） */
@@ -60,8 +68,10 @@ export function getMonthlyReportForAudit(auditRow: EntryRow): EntryRow | null {
 
 /** 获取审核关联的超标报警（消费者：audit→alert） */
 export function getAlertsForAudit(auditRow: EntryRow): EntryRow[] {
+  const digits = String(auditRow['审核编号'] || '').match(/(\d+)/)?.[1] || ''
   return listRows('alert').filter((r) =>
-    String(r['附注'] || '').includes(`#${auditRow.id}`) || String(r['登记编号']).includes(auditRow['审核编号']?.substring(5, 9) || '')
+    String(r['附注'] || '').includes(`#${auditRow.id}`) ||
+    (digits !== '' && String(r['登记编号']).includes(digits))
   )
 }
 
@@ -73,30 +83,37 @@ export function rejectAuditAndRevert(auditRow: EntryRow): { revertedModules: str
   }
   const reverted: string[] = []
   const note = String(auditRow['附注'] || '')
+  const linkedLabId = Number(note.match(/关联分析报告#(\d+)/)?.[1])
+  const linkedMonthlyNote = note.includes('监测月报')
 
   if (note.includes('分析报告') || note.includes('LAB')) {
-    const labRows = listRows('lab').filter((r) => String(r['登记编号']).includes(note.substring(0, 8) || ''))
-    for (const lab of labRows) {
-      const idx = listRows('lab').findIndex((r) => r.id === lab.id)
-      if (idx >= 0) {
-        const updated = { ...listRows('lab')[idx], status: '已撤回', pending: false, abnormal: true }
-        const all = listRows('lab').map((r, i) => i === idx ? updated : r)
-        saveRows('lab', all)
-        reverted.push('lab')
-      }
+    const targets = linkedLabId
+      ? listRows('lab').filter((r) => Number(r.id) === linkedLabId)
+      : listRows('lab').filter((r) => {
+          const code = String(r['登记编号'] || '')
+          return code !== '' && note.includes(code)
+        })
+    for (const lab of targets) {
+      const all = listRows('lab').map((r) =>
+        r.id === lab.id ? { ...r, status: '已撤回', pending: false, abnormal: true, 送审记录: `审核 ${auditRow['审核编号']} 不通过，报告已撤回` } : r,)
+      saveRows('lab', all)
+      reverted.push('lab')
     }
   }
 
-  if (note.includes('监测月报')) {
-    const monthlyRows = listRows('monthly').filter((r) => String(r['登记编号']).includes(note.substring(0, 8) || ''))
-    for (const m of monthlyRows) {
-      const idx = listRows('monthly').findIndex((r) => r.id === m.id)
-      if (idx >= 0) {
-        const updated = { ...listRows('monthly')[idx], status: '已撤回', pending: false, abnormal: true }
-        const all = listRows('monthly').map((r, i) => i === idx ? updated : r)
-        saveRows('monthly', all)
-        reverted.push('monthly')
-      }
+  if (linkedMonthlyNote) {
+    const linkedMonthlyId = Number(note.match(/关联监测月报#(\d+)/)?.[1])
+    const monthlyTargets = linkedMonthlyId
+      ? listRows('monthly').filter((r) => Number(r.id) === linkedMonthlyId)
+      : listRows('monthly').filter((r) => {
+          const code = String(r['登记编号'] || '')
+          return code !== '' && note.includes(code)
+        })
+    for (const m of monthlyTargets) {
+      const all = listRows('monthly').map((r) =>
+        r.id === m.id ? { ...r, status: '已撤回', pending: false, abnormal: true } : r,)
+      saveRows('monthly', all)
+      reverted.push('monthly')
     }
   }
 

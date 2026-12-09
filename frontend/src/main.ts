@@ -5,5 +5,5 @@ import router from './router'
 import './styles/global.css'
 
 const app = createApp(App)
-app.use(router)
+app.use({ install: () => router.install() })
 app.mount('#app')
